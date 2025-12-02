@@ -84,13 +84,18 @@ void opcontrol() {
 	// pros::MotorGroup left_mg({1, 2, 3});
 	pros::MotorGroup left_mg({4, 5, +6});
 
-	
+
 	// Create right side motor group (ports 4 and 5 and 6)  
 	// pros::MotorGroup right_mg({4, 5, -6});
 	pros::MotorGroup right_mg({-1, -2, -3});
 
 	pros::Motor intake(7);
+	pros::Motor intake_aux(11);
+	pros::adi::DigitalOut solenoid_h('H');
+	pros::adi::DigitalOut solenoid_g('G');
 
+	bool solenoid_extended = false;
+	bool solenoid_button_was_pressed = false;
 	
 
 	while (true) {
@@ -107,6 +112,9 @@ void opcontrol() {
 		
 		int intake_forward = master.get_digital(pros::E_CONTROLLER_DIGITAL_L1);
 		int intake_backward = master.get_digital(pros::E_CONTROLLER_DIGITAL_L2);
+		int aux_forward = master.get_digital(pros::E_CONTROLLER_DIGITAL_R1);
+		int aux_backward = master.get_digital(pros::E_CONTROLLER_DIGITAL_R2);
+		bool solenoid_button = master.get_digital(pros::E_CONTROLLER_DIGITAL_A);
 
 		// Calculate motor speeds for arcade drive
 		// Left side: forward - turn (subtract turn to turn right when joystick pushed right)
@@ -128,6 +136,23 @@ void opcontrol() {
 		else{
 			intake.move(0);
 		}
+
+		// Move auxiliary intake on port 11
+		if (aux_forward) {
+			intake_aux.move(-127);
+		} else if (aux_backward) {
+			intake_aux.move(127);
+		} else {
+			intake_aux.move(0);
+		}
+
+		// Toggle solenoid on button press (A)
+		if (solenoid_button && !solenoid_button_was_pressed) {
+			solenoid_extended = !solenoid_extended;
+			solenoid_h.set_value(solenoid_extended);
+			solenoid_g.set_value(solenoid_extended);
+		}
+		solenoid_button_was_pressed = solenoid_button;
 		
 		// Display current joystick values and motor speeds on LCD for debugging
 		pros::lcd::print(1, "Forward: %d, Turn: %d", forward, turn);
