@@ -1,4 +1,5 @@
 #include "main.h"
+#include <cstdint>
 
 /**
  * A callback function for LLEMU's center button.
@@ -93,12 +94,32 @@ void opcontrol() {
 	pros::Motor intake_aux(11);
 	pros::adi::DigitalOut solenoid_h('H');
 	pros::adi::DigitalOut solenoid_g('G');
+	pros::adi::DigitalOut solenoid_f('F', true); // assume high = extended
+	pros::Optical color_sensor(12);
+	color_sensor.set_led_pwm(100);
+	
 
 	bool solenoid_extended = false;
 	bool solenoid_button_was_pressed = false;
+	bool retracting_for_removal = false;
+	std::uint32_t retract_end_time = 0;
+	bool piston_extended = true; // track port F piston
+	bool color_sort_enabled = true;
+	bool remove_red = true; // default: retract on red, ignore blue
+
+	// Y-button handling for hold/tap differentiation
+	bool y_button_was_pressed = false;
+	bool y_hold_action_done = false;
+	bool y_six_second_action_done = false;
+	std::uint32_t y_press_start = 0;
+	const std::uint32_t Y_HOLD_THRESHOLD_MS = 3000;
+	const std::uint32_t Y_SIX_THRESHOLD_MS = 6000;
+	const std::uint32_t RUMBLE_CONT_MS = 400;
+	std::uint32_t last_y_rumble = 0;
 	
 
 	while (true) {
+		std::uint32_t now = pros::millis();
 		pros::lcd::print(0, "%d %d %d", (pros::lcd::read_buttons() & LCD_BTN_LEFT) >> 2,
 		                 (pros::lcd::read_buttons() & LCD_BTN_CENTER) >> 1,
 		                 (pros::lcd::read_buttons() & LCD_BTN_RIGHT) >> 0);
@@ -115,6 +136,7 @@ void opcontrol() {
 		int aux_forward = master.get_digital(pros::E_CONTROLLER_DIGITAL_R1);
 		int aux_backward = master.get_digital(pros::E_CONTROLLER_DIGITAL_R2);
 		bool solenoid_button = master.get_digital(pros::E_CONTROLLER_DIGITAL_A);
+		bool y_pressed = master.get_digital(pros::E_CONTROLLER_DIGITAL_Y);
 
 		// Calculate motor speeds for arcade drive
 		// Left side: forward - turn (subtract turn to turn right when joystick pushed right)
@@ -153,6 +175,74 @@ void opcontrol() {
 			solenoid_g.set_value(solenoid_extended);
 		}
 		solenoid_button_was_pressed = solenoid_button;
+
+		// Y button: tap toggles piston; 3s hold starts rumble and flips target on release; 6s hold toggles color sort on/off with double rumble
+		if (y_pressed && !y_button_was_pressed) {
+			y_press_start = now;
+			y_hold_action_done = false;
+			y_six_second_action_done = false;
+			last_y_rumble = 0;
+		}
+		if (y_pressed) {
+			std::uint32_t held = now - y_press_start;
+			if (held >= Y_HOLD_THRESHOLD_MS && !y_hold_action_done) {
+				// 3-second hold: begin rumbling
+				y_hold_action_done = true;
+				last_y_rumble = now;
+				master.rumble(".");
+			}
+			// Continuous rumble between 3s and 6s
+			if (y_hold_action_done && !y_six_second_action_done) {
+				if (last_y_rumble == 0 || now - last_y_rumble >= RUMBLE_CONT_MS) {
+					master.rumble(".");
+					last_y_rumble = now;
+				}
+			}
+			if (held >= Y_SIX_THRESHOLD_MS && !y_six_second_action_done) {
+				// 6-second hold: toggle color sort on/off with double rumble
+				color_sort_enabled = !color_sort_enabled;
+				y_six_second_action_done = true;
+				master.rumble("..");
+				last_y_rumble = now; // stop further continuous rumble
+			}
+		} else if (y_button_was_pressed) {
+			std::uint32_t press_duration = now - y_press_start;
+			if (!y_hold_action_done && press_duration < Y_HOLD_THRESHOLD_MS) {
+				// Tap: toggle piston on F, cancel any auto retract timer if we extend
+				piston_extended = !piston_extended;
+				solenoid_f.set_value(piston_extended);
+				if (piston_extended) {
+					retracting_for_removal = false;
+				}
+			} else if (y_hold_action_done && !y_six_second_action_done) {
+				// Released after 3s hold but before 6s: flip color sort color
+				remove_red = !remove_red;
+				master.rumble("."); // single confirmation
+			}
+		}
+		y_button_was_pressed = y_pressed;
+
+		// Decide if the seen color should be removed
+		double hue = color_sensor.get_hue();
+		int proximity = color_sensor.get_proximity();
+		bool sees_object = proximity > 10; // small threshold to avoid false triggers
+		bool is_red = (hue < 30.0) || (hue > 330.0);
+		bool is_blue = (hue > 180.0) && (hue < 260.0);
+		bool target_color_seen = remove_red ? is_red : is_blue;
+		bool should_remove = color_sort_enabled && sees_object && target_color_seen;
+
+		// Retract piston on F for two seconds when we see the removal color
+		if (should_remove && !retracting_for_removal) {
+			retracting_for_removal = true;
+			retract_end_time = now + 2000;
+			solenoid_f.set_value(false); // retract
+			piston_extended = false;
+		}
+		if (retracting_for_removal && now >= retract_end_time) {
+			retracting_for_removal = false;
+			solenoid_f.set_value(true); // extend
+			piston_extended = true;
+		}
 		
 		// Display current joystick values and motor speeds on LCD for debugging
 		pros::lcd::print(1, "Forward: %d, Turn: %d", forward, turn);
