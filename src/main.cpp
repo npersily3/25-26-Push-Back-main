@@ -93,9 +93,13 @@ void opcontrol() {
 	pros::Motor intake_aux(11);
 	pros::adi::DigitalOut solenoid_h('H');
 	pros::adi::DigitalOut solenoid_g('G');
+	pros::adi::DigitalOut solenoid_f('F');
 
-	bool solenoid_extended = false;
-	bool solenoid_button_was_pressed = false;
+	bool solenoid_score_extended = false;
+	bool solenoid_score_was_pressed = false;
+
+	bool solenoid_vent_extended = false;
+	bool solenoid_vent_was_pressed = false;
 	
 
 	while (true) {
@@ -114,7 +118,8 @@ void opcontrol() {
 		int intake_backward = master.get_digital(pros::E_CONTROLLER_DIGITAL_L2);
 		int aux_forward = master.get_digital(pros::E_CONTROLLER_DIGITAL_R1);
 		int aux_backward = master.get_digital(pros::E_CONTROLLER_DIGITAL_R2);
-		bool solenoid_button = master.get_digital(pros::E_CONTROLLER_DIGITAL_A);
+		bool solenoid_score = master.get_digital(pros::E_CONTROLLER_DIGITAL_A);
+		bool solenoid_vent = master.get_digital(pros::E_CONTROLLER_DIGITAL_Y);
 
 		// Calculate motor speeds for arcade drive
 		// Left side: forward - turn (subtract turn to turn right when joystick pushed right)
@@ -147,12 +152,20 @@ void opcontrol() {
 		}
 
 		// Toggle solenoid on button press (A)
-		if (solenoid_button && !solenoid_button_was_pressed) {
-			solenoid_extended = !solenoid_extended;
-			solenoid_h.set_value(solenoid_extended);
-			solenoid_g.set_value(solenoid_extended);
+		if (solenoid_score && !solenoid_score_was_pressed) {
+			solenoid_score_extended = !solenoid_score_extended;
+			solenoid_h.set_value(solenoid_score_extended);
+			solenoid_g.set_value(solenoid_score_extended);
 		}
-		solenoid_button_was_pressed = solenoid_button;
+		solenoid_score_was_pressed = solenoid_score;
+
+		if (solenoid_vent && !solenoid_vent_was_pressed) {
+			solenoid_vent_extended = !solenoid_vent_extended;
+			solenoid_f.set_value(solenoid_vent_extended);
+		}
+		solenoid_vent_was_pressed = solenoid_vent;
+
+
 		
 		// Display current joystick values and motor speeds on LCD for debugging
 		pros::lcd::print(1, "Forward: %d, Turn: %d", forward, turn);
